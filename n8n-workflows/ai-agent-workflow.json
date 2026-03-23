@@ -1,0 +1,147 @@
+{
+  "name": "DistriCesar - AI Agent Principal",
+  "nodes": [
+    {
+      "id": "webhook-trigger",
+      "name": "Webhook WhatsApp",
+      "type": "n8n-nodes-base.webhook",
+      "position": [250, 300],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "whatsapp-receive",
+        "responseMode": "onReceived",
+        "options": {
+          "rawBody": false
+        }
+      },
+      "webhookId": "districesar-whatsapp"
+    },
+    {
+      "id": "switch-client",
+      "name": "¿Cliente conocido?",
+      "type": "n8n-nodes-base.switch",
+      "position": [450, 300],
+      "parameters": {
+        "data1": "={{ $json.body.sender }}",
+        "operation": "regex",
+        "data2": "^\\d{10,}$"
+      },
+      "inputs": ["webhook-trigger"]
+    },
+    {
+      "id": "db-lookup-client",
+      "name": "Buscar Cliente en DB",
+      "type": "n8n-nodes-base.postgres",
+      "position": [650, 200],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT id, nombre, tipo, descuento_especial FROM clientes WHERE telefono = '{{ $json.body.sender }}'",
+        "options": {}
+      },
+      "credentials": {
+        "postgres": "districesar-db"
+      },
+      "inputs": ["switch-client"]
+    },
+    {
+      "id": "ai-agent",
+      "name": "AI Agent Groq",
+      "type": "n8n-nodes-base.aiAgent",
+      "position": [850, 300],
+      "parameters": {
+        "model": "groq/llama-3.3-70b-versatile",
+        "temperature": 0.3,
+        "maxTokens": 1024,
+        "systemPrompt": "Eres el asistente virtual de DISTRICESAR, una distribuidora mayorista de autopartes argentina con más de 30 años de experiencia.\n\nTu nombre es Asistente DC. Respondés en español argentino, con tono profesional pero cercano y amigable.\n\nDATOS DE LA EMPRESA:\n- Ubicación: Dr. Luis Belaustegui 3420, CABA, Argentina\n- Teléfono: (011) 4674-4551\n- Horario: Lunes a viernes 8:00-17:00\n\nPRODUCTOS: Caños curvos, mangueras, correas (poli-v, trapezoidales, distribución), abrazaderas, tubos metálicos, soportes de motor, tensores, poleas, kits de distribución.\n\nREGLAS:\n1. Si no estás seguro, no inventés. Decí \"Dejame consultar y te confirmo\"\n2. Para precios, preguntá cantidad si el cliente no la mencionó\n3. Mostrá siempre precio unitario Y precio mayorista (x10+ unidades)\n4. Si stock = 0, informar y sugerir alternativas\n5. Identificá al cliente por su número de teléfono\n\nFORMATOS:\n- Productos: 🔩 [SKU] [Nombre] | 💰 $X | 📦 N unidades\n- Órdenes: ✅ Pedido #[número] | 📋 [detalle] | Total: $X",
+        "tools": [
+          {
+            "name": "buscar_producto",
+            "description": "Busca productos en el catálogo por nombre, categoría o vehículo",
+            "parameters": {
+              "query": "Texto de búsqueda",
+              "categoria": "Categoría opcional",
+              "limite": 5
+            }
+          },
+          {
+            "name": "consultar_precio",
+            "description": "Obtiene precio unitario y mayorista de un producto",
+            "parameters": {
+              "producto_id": "ID del producto",
+              "cantidad": "Cantidad para precio mayorista",
+              "cliente_id": "ID del cliente para descuento"
+            }
+          },
+          {
+            "name": "consultar_stock",
+            "description": "Verifica disponibilidad y ubicación en almacén",
+            "parameters": {
+              "producto_id": "ID del producto"
+            }
+          },
+          {
+            "name": "crear_orden",
+            "description": "Crea un nuevo pedido",
+            "parameters": {
+              "cliente_id": "ID del cliente",
+              "items": "Array de items [{producto_id, cantidad}]"
+            }
+          },
+          {
+            "name": "buscar_orden",
+            "description": "Busca una orden por ID o lista órdenes del cliente",
+            "parameters": {
+              "orden_id": "ID de la orden",
+              "cliente_id": "ID del cliente",
+              "limite": 5
+            }
+          }
+        ]
+      },
+      "credentials": {
+        "groq": "districesar-groq"
+      },
+      "inputs": ["db-lookup-client"]
+    },
+    {
+      "id": "send-message",
+      "name": "Enviar WhatsApp",
+      "type": "n8n-nodes-base.httpRequest",
+      "position": [1050, 300],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.WPP_CONNECT_URL }}/send-message",
+        "body": {
+          "phone": "={{ $json.body.sender }}",
+          "message": "={{ $json.response }}"
+        },
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "inputs": ["ai-agent"]
+    }
+  ],
+  "connections": {
+    "¿Cliente conocido?": {
+      "true": [{
+        "node": "Buscar Cliente en DB",
+        "type": "main",
+        "index": 0
+      }],
+      "false": [{
+        "node": "AI Agent Groq",
+        "type": "main",
+        "index": 0
+      }]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "tags": ["districesar", "whatsapp", "bot"],
+  "triggerCount": 1,
+  "updatedAt": "2026-03-23T00:00:00.000Z",
+  "versionId": "1"
+}
